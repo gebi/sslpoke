@@ -13,6 +13,12 @@ The initial version came from
 https://confluence.atlassian.com/download/attachments/117455/SSLPoke.java;
 fixed up and extended since.
 
+The big difference to the original since 1.0.0: it no longer only says whether the
+connection worked, it shows *why*. It prints the trust store the JVM really used,
+the number of certificates it trusts and the certificate chain the server sent, and
+warns when a configured trust store is silently ignored by the JVM because the file
+is missing or unreadable.
+
 ## Install
 
 Download `sslpoke-<version>.jar` (or the single source file `SSLPoke.java`) and
@@ -25,6 +31,8 @@ from the tagged source:
 % sha256sum -c --ignore-missing checksums.txt
 % gh attestation verify sslpoke-<version>.jar -R gebi/sslpoke
 ```
+`gh attestation verify` prints nothing on success: exit code 0 means verified.
+Add `--format json` to see the attested details (source tag and workflow).
 
 ## Usage
 
@@ -79,6 +87,8 @@ Exit codes: 0 connected and verified, 1 connection or verification failed,
 ## Errors seen from sslpoke
 
 On failure sslpoke prints the Java exception with its stack trace and exits with 1.
+The examples show only the first line of the exception; the exact wording varies
+between Java versions.
 
 Host not reachable, e.g. because you forgot the proxy:
 ```
