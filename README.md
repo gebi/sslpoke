@@ -1,93 +1,113 @@
 # sslpoke
 
-Tool to test SSL connections from within the java VM, including HTTP proxy support, on java application servers.
+Tool to test TLS connections from within a Java VM, including HTTP proxy support,
+on Java application servers.
 
-I got the initial version of this tool from: https://confluence.atlassian.com/download/attachments/117455/SSLPoke.java
+It connects with full certificate and hostname verification, using exactly the
+trust configuration the JVM would use, and shows which trust store was used, how
+many certificates it trusts and which certificate chain the server sent. That makes
+it handy to check custom trust stores: is the file actually used, and are all
+needed CAs found by the Java certificate machinery?
 
-Fixed it up, added features and use it mostly to test/debug/validate certificate issues in java based deployments.
+The initial version came from
+https://confluence.atlassian.com/download/attachments/117455/SSLPoke.java;
+fixed up and extended since.
 
-If you need any features feel free to add them and send pull requests.
+## Install
 
-## Build
+Download `sslpoke-<version>.jar` (or the single source file `SSLPoke.java`) and
+`checksums.txt` from the [releases](https://github.com/gebi/sslpoke/releases).
+It runs on Java 8 and newer and has no dependencies.
 
+Verify the download and that it was built by this repository's release workflow
+from the tagged source:
 ```
-% make
-javac SSLPoke.java
+% sha256sum -c --ignore-missing checksums.txt
+% gh attestation verify sslpoke-<version>.jar -R gebi/sslpoke
 ```
 
 ## Usage
 
-Normal usage with successfull response would be:
 ```
-% java SSLPoke google.com 443
+% java -jar sslpoke.jar github.com 443
+Java:          25.0.4-ea (/usr/lib/jvm/java-25-openjdk-amd64)
+Trust store:   /usr/lib/jvm/java-25-openjdk-amd64/lib/security/cacerts (type pkcs12)
+Trusted certs: 127
+Protocol:      TLSv1.3
+Cipher suite:  TLS_AES_128_GCM_SHA256
+Server certificate chain:
+ 0 subject: CN=github.com
+   issuer:  CN=Sectigo Public Server Authentication CA DV E36, O=Sectigo Limited, C=GB
+   expires: Thu Jan 28 00:59:59 CET 2027
+   sha256:  7D:C4:D8:5C:F1:E3:10:97:12:25:BC:9A:92:57:67:90:43:A2:43:D7:0A:3C:C2:A9:1C:C5:D3:89:89:2C:27:76
+ 1 subject: CN=Sectigo Public Server Authentication CA DV E36, O=Sectigo Limited, C=GB
+   ...
 Successfully connected
 ```
 
-Usage with connection via http proxy would be (http/1.1 CONNECT is used to tunnel the data):
+On Java 11 and newer the source file runs directly, without compiling:
 ```
-% java -Dhttps.proxyHost=your.proxy.host -Dhttps.proxyPort=8080 SSLPoke google.com 443
+% java SSLPoke.java github.com 443
+```
+
+Run it with the JVM and the options of the application you are debugging, e.g.
+with a special trust store:
+```
+% java -Djavax.net.ssl.trustStore=your_truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit \
+    -jar sslpoke.jar internal.example.com 443
+```
+
+If the trust store file does not exist or is not readable, the JVM silently falls
+back to its default trust store. sslpoke warns about that:
+```
+WARNING:       trust store your_truststore.p12 is not a readable file and is not used
+```
+
+Through an HTTP proxy (HTTP/1.1 CONNECT is used to tunnel the data):
+```
+% java -Dhttps.proxyHost=your.proxy.host -Dhttps.proxyPort=8080 -jar sslpoke.jar github.com 443
 Using proxy: your.proxy.host:8080
+...
 Successfully connected
 ```
 
-Usage with special trustStore file set:
-```
-% java -Djavax.net.ssl.trustStore=your_special_keystore SSLPoke google.com 443
-Successfully connected
-```
+For the full handshake details add `-Djavax.net.debug=ssl:handshake`.
+
+Exit codes: 0 connected and verified, 1 connection or verification failed,
+2 usage error. Connect and read timeout is 10 seconds.
 
 ## Errors seen from sslpoke
 
-Usual failure in corporate environments where you forgot to use the proxy
-(in which case just abort the tool with ctrl+c if you don't want to wait)
-*(sslpoke exists with error = 1)*
+On failure sslpoke prints the Java exception with its stack trace and exits with 1.
+
+Host not reachable, e.g. because you forgot the proxy:
 ```
-% java SSLPoke google.com 443
-<hung, and after a long time>
-java.net.ConnectException: Connection timed out (Connection timed out)
-        at java.net.PlainSocketImpl.socketConnect(Native Method)
-        at java.net.AbstractPlainSocketImpl.doConnect(AbstractPlainSocketImpl.java:350)
-        at java.net.AbstractPlainSocketImpl.connectToAddress(AbstractPlainSocketImpl.java:206)
-        at java.net.AbstractPlainSocketImpl.connect(AbstractPlainSocketImpl.java:188)
-        at java.net.SocksSocketImpl.connect(SocksSocketImpl.java:392)
-        at java.net.Socket.connect(Socket.java:607)
-        at sun.security.ssl.SSLSocketImpl.connect(SSLSocketImpl.java:666)
-        at sun.security.ssl.SSLSocketImpl.<init>(SSLSocketImpl.java:426)
-        at sun.security.ssl.SSLSocketFactoryImpl.createSocket(SSLSocketFactoryImpl.java:88)
-        at SSLPoke.main(SSLPoke.java:41)
+java.net.SocketTimeoutException: Connect timed out
 ```
 
-Certificate error *(sslpoke exists with error = 1)*
+Server certificate not issued by a CA in the trust store:
 ```
-% java SSLPoke bad.cert.host 443
-javax.net.ssl.SSLHandshakeException: sun.security.validator.ValidatorException: PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target
-        at sun.security.ssl.Alerts.getSSLException(Alerts.java:192)
-        at sun.security.ssl.SSLSocketImpl.fatal(SSLSocketImpl.java:1946)
-        at sun.security.ssl.Handshaker.fatalSE(Handshaker.java:316)
-        at sun.security.ssl.Handshaker.fatalSE(Handshaker.java:310)
-        at sun.security.ssl.ClientHandshaker.serverCertificate(ClientHandshaker.java:1639)
-        at sun.security.ssl.ClientHandshaker.processMessage(ClientHandshaker.java:223)
-        at sun.security.ssl.Handshaker.processLoop(Handshaker.java:1037)
-        at sun.security.ssl.Handshaker.process_record(Handshaker.java:965)
-        at sun.security.ssl.SSLSocketImpl.readRecord(SSLSocketImpl.java:1064)
-        at sun.security.ssl.SSLSocketImpl.performInitialHandshake(SSLSocketImpl.java:1367)
-        at sun.security.ssl.SSLSocketImpl.writeRecord(SSLSocketImpl.java:750)
-        at sun.security.ssl.AppOutputStream.write(AppOutputStream.java:123)
-        at sun.security.ssl.AppOutputStream.write(AppOutputStream.java:138)
-        at SSLPoke.main(SSLPoke.java:53)
-Caused by: sun.security.validator.ValidatorException: PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target
-        at sun.security.validator.PKIXValidator.doBuild(PKIXValidator.java:397)
-        at sun.security.validator.PKIXValidator.engineValidate(PKIXValidator.java:302)
-        at sun.security.validator.Validator.validate(Validator.java:262)
-        at sun.security.ssl.X509TrustManagerImpl.validate(X509TrustManagerImpl.java:330)
-        at sun.security.ssl.X509TrustManagerImpl.checkTrusted(X509TrustManagerImpl.java:237)
-        at sun.security.ssl.X509TrustManagerImpl.checkServerTrusted(X509TrustManagerImpl.java:132)
-        at sun.security.ssl.ClientHandshaker.serverCertificate(ClientHandshaker.java:1621)
-        ... 9 more
-Caused by: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target
-        at sun.security.provider.certpath.SunCertPathBuilder.build(SunCertPathBuilder.java:141)
-        at sun.security.provider.certpath.SunCertPathBuilder.engineBuild(SunCertPathBuilder.java:126)
-        at java.security.cert.CertPathBuilder.build(CertPathBuilder.java:280)
-        at sun.security.validator.PKIXValidator.doBuild(PKIXValidator.java:392)
-        ... 15 more
+javax.net.ssl.SSLHandshakeException: PKIX path building failed: sun.security.provider.certpath.SunCertPathBuilderException: unable to find valid certification path to requested target
 ```
+
+Certificate valid, but not for the name you connected to:
+```
+javax.net.ssl.SSLHandshakeException: No subject alternative DNS name matching bad.example.com found.
+```
+
+## Build
+
+Needs a JDK 17 or newer (the jar targets Java 8), `make` and git.
+```
+% make            # build/sslpoke.jar
+% make test       # integration test against a local TLS server and proxy, needs openssl and python3
+% make dist       # dist/ with the release files and checksums.txt
+```
+
+The build is reproducible: the same commit built with the same JDK gives
+byte-identical files. Releases are built with Temurin 21 by the GitHub workflow.
+
+## Release
+
+Push a tag like `v1.0.0`. The release workflow builds and tests the jar, attests
+its build provenance and creates a draft release, which is published by hand.
